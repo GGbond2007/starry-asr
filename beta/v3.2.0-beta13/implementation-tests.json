@@ -1,0 +1,26 @@
+{
+  "status": "PASS",
+  "test_scope": "isolated pure Java with temporary Android/JSON/engine stubs and synthetic HTTP; no model/device execution",
+  "source_sha256_verified": 8,
+  "legacy_prompt_baselines": {
+    "plain1": "2e536e31216f539170ba3d0a0aabbca7936ac45f63bf9e7e4b83b62894902619",
+    "timestamp1": "683b2fb61a5e3d45617f2a2fac535cd5aa65240f3527cdc4aa9a003d58622fbb",
+    "plain2": "021f4be56387b9e62d2da3c73bda494446f1327d49ec247905c9a0ebb3270e4e",
+    "timestamp2": "9018c7399017028003e0f3d7e5ab89b90fb490fdbaf346de7ef1667117545bc9",
+    "plain3": "629f1f59d04d1c544e86f63c63401d9db5bdaa39fa1ab2b7e7d3b84ba4f921c7",
+    "timestamp3": "9e7449bdff5328036cb3bc7f88bafd808e4eadeb3eab4b3c32c8545430e79330"
+  },
+  "static_checks": [
+    "UI title, mode-independent placement, explanation, single toggle structure (static)",
+    "Existing preference key, false default and commit unchanged (static)",
+    "Four file-transcription opt-outs; other transcription bytes unchanged",
+    "Raw dispatcher call sites and one correction exit per voice chain (static)",
+    "Original streaming wake text when dictionary active (static)"
+  ],
+  "java_tests": {
+    "assertions": 109,
+    "modes": 3,
+    "terms": 18,
+    "live_model_test": false
+  }
+}

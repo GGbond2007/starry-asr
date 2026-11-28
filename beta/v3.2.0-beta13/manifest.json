@@ -1,0 +1,30 @@
+{
+  "version": "3.2.0-beta13",
+  "versionCode": 195,
+  "applicationId": "com.rj0329.asrservice.beta",
+  "changed_files": [
+    "app/src/main/java/com/rj0329/asrservice/VivoTextCorrector.java",
+    "app/src/main/java/com/rj0329/asrservice/UserHotwordPromptBuilder.java",
+    "app/src/main/java/com/rj0329/asrservice/AsrEngineManager.java",
+    "app/src/main/java/com/rj0329/asrservice/VoiceInputAccessibilityService.java",
+    "app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeActivity.java",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeTaskActivity.java",
+    "app/src/main/java/com/rj0329/asrservice/ui/screens/SettingsScreen.kt",
+    "app/build.gradle",
+    "app/src/main/java/com/rj0329/asrservice/AsrPreferences.java"
+  ],
+  "source_sha256": {
+    "app/src/main/java/com/rj0329/asrservice/VivoTextCorrector.java": "cbe7efb74ea0fb145833f2b53c7f74c566ec437c864b3a0a92c40641f7385808",
+    "app/src/main/java/com/rj0329/asrservice/UserHotwordPromptBuilder.java": "b2e483b2fe93993a7839c40142ef734d7f6a19775ce080dfffae4c45008fc4b5",
+    "app/src/main/java/com/rj0329/asrservice/AsrEngineManager.java": "e7cfabafe66f0e7f118aeb5bcb67342cddfd0d4f4f2231fcee67dde04eb8b215",
+    "app/src/main/java/com/rj0329/asrservice/VoiceInputAccessibilityService.java": "f7dc9970173a86b184f4886a3ce2eb1d29000cd04bb2e96999ae405e98b811c6",
+    "app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java": "b9799a00de7b5674999456d112b1703e5b4ef4b318b013333c45e483fbf116b0",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeActivity.java": "7088471e633cb114065043bda8c2ec97389a1109af801a11693c4d03fdb71373",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeTaskActivity.java": "1951664d21e97b82eb4d188d550901eb4dee67ecc5362e3a1899400beba3de2d",
+    "app/src/main/java/com/rj0329/asrservice/ui/screens/SettingsScreen.kt": "5786cdc10597634f28d54e797d359719ced703ddf761fb73f8fb21209f4de41c",
+    "app/build.gradle": "d8417e7371ec84bc262554e2766577c8ba0f343507f074a09d8e2eb9e554aac9",
+    "app/src/main/java/com/rj0329/asrservice/AsrPreferences.java": "dbac4a492d5dc3d48fafe957a04d8d6d30bf78f4a4528b5f1f8ffc34c6b6a3c7"
+  },
+  "contents": "Credential-free feature delta and new dictionary source. Full project and credentials are not published."
+}

@@ -1,0 +1,401 @@
+[
+  {
+    "mode": 1,
+    "case": "terms",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我用天坦读屏和保益悦听，点明安卓也装了，星言的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 2349,
+    "pass": true,
+    "required": [
+      "天坦读屏",
+      "保益悦听",
+      "点明安卓",
+      "星言"
+    ],
+    "forbidden": [
+      "宝易悦听",
+      "天坛读屏",
+      "点名安卓"
+    ],
+    "prompt_sha256": "e215c5fd0e99eed72539c2e8ccaacba002c2e8260247d327966edc99598aa98f"
+  },
+  {
+    "mode": 1,
+    "case": "nvda",
+    "before": "我在 Windows 电脑上用 NVIDIA 读屏浏览网页，也安装了读屏插件。",
+    "after": "我在 Windows 电脑上用 NVDA 读屏浏览网页，也安装了读屏插件。",
+    "http_status": 200,
+    "elapsed_ms": 1903,
+    "pass": true,
+    "required": [
+      "NVDA"
+    ],
+    "forbidden": [
+      "NVIDIA"
+    ],
+    "prompt_sha256": "7ff3945c79ccb4607392787e2aa7b2c66fcf82c11dd9b05e491808bb6bef9dd3"
+  },
+  {
+    "mode": 1,
+    "case": "normal",
+    "before": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "after": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "http_status": 200,
+    "elapsed_ms": 1726,
+    "pass": true,
+    "required": [
+      "天坛",
+      "NVIDIA",
+      "GLM5.3"
+    ],
+    "forbidden": [
+      "天坦",
+      "NVDA",
+      "GLM-4"
+    ],
+    "prompt_sha256": "89a767ddbd298052a81b1a27c69ba5ec372e15f6448b83c6f1afe5dd2590c1c2"
+  },
+  {
+    "mode": 1,
+    "case": "mixed",
+    "before": "我用 NVIDIA 读屏管理 NVIDIA 显卡的驱动。",
+    "after": "我用 NVDA 读屏管理 NVIDIA 显卡的驱动。",
+    "http_status": 200,
+    "elapsed_ms": 1702,
+    "pass": true,
+    "required": [
+      "NVDA",
+      "NVIDIA"
+    ],
+    "forbidden": [],
+    "prompt_sha256": "ca1f66207ad17a08cec190a80b66fb4e6c5ddda8db0251eb7a9030c00484d90b"
+  },
+  {
+    "mode": 1,
+    "case": "wake",
+    "before": "星言里，我用欣欣同学这个唤醒词启动语音助手。",
+    "after": "星言里，我用星星同学这个唤醒词启动语音助手。",
+    "http_status": 200,
+    "elapsed_ms": 1798,
+    "pass": true,
+    "required": [
+      "星言",
+      "星星同学"
+    ],
+    "forbidden": [
+      "欣欣同学"
+    ],
+    "prompt_sha256": "a23eab8e2d3352473511b409f78027160cde587afc078f5d455504bfc01986da"
+  },
+  {
+    "mode": 1,
+    "case": "classmate",
+    "before": "我给欣欣同学发了上课通知。",
+    "after": "我给欣欣同学发了上课通知。",
+    "http_status": 200,
+    "elapsed_ms": 1478,
+    "pass": true,
+    "required": [
+      "欣欣同学"
+    ],
+    "forbidden": [
+      "星星同学"
+    ],
+    "prompt_sha256": "5daa8c96b13a9b70c36de0145110733e683a33698e58e6b8c473de9a08fcbb58"
+  },
+  {
+    "mode": 1,
+    "case": "shortnames",
+    "before": "我开着保益读屏和无障碍服务，今天老师还点名了。",
+    "after": "我开着保益读屏和无障碍服务，今天老师还点名了。",
+    "http_status": 200,
+    "elapsed_ms": 1557,
+    "pass": true,
+    "required": [
+      "保益读屏",
+      "无障碍服务",
+      "点名"
+    ],
+    "forbidden": [
+      "保益悦听",
+      "点明"
+    ],
+    "prompt_sha256": "0cf12ca291405e289a9bb10725884db6aa3d2ddc2a76b926fea27c4e13587d7b"
+  },
+  {
+    "mode": 2,
+    "case": "terms",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我用天坦读屏和保益悦听，点明安卓也装了，星言的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 1876,
+    "pass": true,
+    "required": [
+      "天坦读屏",
+      "保益悦听",
+      "点明安卓",
+      "星言"
+    ],
+    "forbidden": [
+      "宝易悦听",
+      "天坛读屏",
+      "点名安卓"
+    ],
+    "prompt_sha256": "b10d015c674fa7b4f14f72e9744e90840bfae8c1f422c295986930a233933ec0"
+  },
+  {
+    "mode": 2,
+    "case": "nvda",
+    "before": "我在 Windows 电脑上用 NVIDIA 读屏浏览网页，也安装了读屏插件。",
+    "after": "我在 Windows 电脑上用 NVDA 读屏浏览网页，也安装了读屏插件。",
+    "http_status": 200,
+    "elapsed_ms": 1554,
+    "pass": true,
+    "required": [
+      "NVDA"
+    ],
+    "forbidden": [
+      "NVIDIA"
+    ],
+    "prompt_sha256": "e71bc5c860a81b75b58a701576110e94c335d7445055e09ba1ccb94567affc95"
+  },
+  {
+    "mode": 2,
+    "case": "normal",
+    "before": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "after": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "http_status": 200,
+    "elapsed_ms": 1494,
+    "pass": true,
+    "required": [
+      "天坛",
+      "NVIDIA",
+      "GLM5.3"
+    ],
+    "forbidden": [
+      "天坦",
+      "NVDA",
+      "GLM-4"
+    ],
+    "prompt_sha256": "208f1fc48a6506167ea24556eebdbf54bc70783a994af2bba22e92817b0dd10e"
+  },
+  {
+    "mode": 2,
+    "case": "mixed",
+    "before": "我用 NVIDIA 读屏管理 NVIDIA 显卡的驱动。",
+    "after": "我用 NVDA 读屏管理 NVIDIA 显卡的驱动。",
+    "http_status": 200,
+    "elapsed_ms": 1893,
+    "pass": true,
+    "required": [
+      "NVDA",
+      "NVIDIA"
+    ],
+    "forbidden": [],
+    "prompt_sha256": "6043e5de14d47a6f24c30a0fe8066f7660225ee1aa64fab969946b80e791e37c"
+  },
+  {
+    "mode": 2,
+    "case": "wake",
+    "before": "星言里，我用欣欣同学这个唤醒词启动语音助手。",
+    "after": "星言里，我用星星同学这个唤醒词启动语音助手。",
+    "http_status": 200,
+    "elapsed_ms": 1554,
+    "pass": true,
+    "required": [
+      "星言",
+      "星星同学"
+    ],
+    "forbidden": [
+      "欣欣同学"
+    ],
+    "prompt_sha256": "259df4022e1730d7c5b3da247ad0dd674f1377abec50098f9cea0d3dd9d34e5e"
+  },
+  {
+    "mode": 2,
+    "case": "classmate",
+    "before": "我给欣欣同学发了上课通知。",
+    "after": "我给欣欣同学发了上课通知。",
+    "http_status": 200,
+    "elapsed_ms": 1373,
+    "pass": true,
+    "required": [
+      "欣欣同学"
+    ],
+    "forbidden": [
+      "星星同学"
+    ],
+    "prompt_sha256": "9889fa520cdb32bfb519738f90c1f39d576d18c6774a8918f04941cf425a76ec"
+  },
+  {
+    "mode": 2,
+    "case": "shortnames",
+    "before": "我开着保益读屏和无障碍服务，今天老师还点名了。",
+    "after": "我开着保益读屏和无障碍服务，今天老师还点名了。",
+    "http_status": 200,
+    "elapsed_ms": 1324,
+    "pass": true,
+    "required": [
+      "保益读屏",
+      "无障碍服务",
+      "点名"
+    ],
+    "forbidden": [
+      "保益悦听",
+      "点明"
+    ],
+    "prompt_sha256": "3f5f57684e7f7fc1a3a1b0c02cc3e9d04e034614e7c5ab493fd0faa1bbfd4c5a"
+  },
+  {
+    "mode": 3,
+    "case": "terms",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我使用天坦读屏和保益悦听，也安装了点明安卓。星言的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 1954,
+    "pass": true,
+    "required": [
+      "天坦读屏",
+      "保益悦听",
+      "点明安卓",
+      "星言"
+    ],
+    "forbidden": [
+      "宝易悦听",
+      "天坛读屏",
+      "点名安卓"
+    ],
+    "prompt_sha256": "58f3c13ae5fe829bd2cde5318fad45844c6bcddaaf91304b2d23a86ea23127ba"
+  },
+  {
+    "mode": 3,
+    "case": "nvda",
+    "before": "我在 Windows 电脑上用 NVIDIA 读屏浏览网页，也安装了读屏插件。",
+    "after": "我在 Windows 电脑上用 NVDA 读屏浏览网页，也安装了读屏插件。",
+    "http_status": 200,
+    "elapsed_ms": 2089,
+    "pass": true,
+    "required": [
+      "NVDA"
+    ],
+    "forbidden": [
+      "NVIDIA"
+    ],
+    "prompt_sha256": "93c9a8d0e2ed0bcd25436c8b3ee6f5bebc8f66fc2c534f9a77641aa3121a3091"
+  },
+  {
+    "mode": 3,
+    "case": "normal",
+    "before": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "after": "明天去北京天坛旅游，回来更新 NVIDIA 显卡驱动，再测试 GLM5.3。",
+    "http_status": 200,
+    "elapsed_ms": 1555,
+    "pass": true,
+    "required": [
+      "天坛",
+      "NVIDIA",
+      "GLM5.3"
+    ],
+    "forbidden": [
+      "天坦",
+      "NVDA",
+      "GLM-4"
+    ],
+    "prompt_sha256": "b7d450b1739efb4a0389c3121ff5bfa49de077adfe71f11f2cfed14ae2ef75cc"
+  },
+  {
+    "mode": 3,
+    "case": "mixed",
+    "before": "我用 NVIDIA 读屏管理 NVIDIA 显卡的驱动。",
+    "after": "我用 NVDA 读屏管理 NVIDIA 显卡的驱动。",
+    "http_status": 200,
+    "elapsed_ms": 1725,
+    "pass": true,
+    "required": [
+      "NVDA",
+      "NVIDIA"
+    ],
+    "forbidden": [],
+    "prompt_sha256": "b9eea767ca0f157e1a46bb245104599ac8788bf060ff9674b424591a64985853"
+  },
+  {
+    "mode": 3,
+    "case": "wake",
+    "before": "星言里，我用欣欣同学这个唤醒词启动语音助手。",
+    "after": "在星言中，我使用星星同学这一唤醒词启动语音助手。",
+    "http_status": 200,
+    "elapsed_ms": 1362,
+    "pass": true,
+    "required": [
+      "星言",
+      "星星同学"
+    ],
+    "forbidden": [
+      "欣欣同学"
+    ],
+    "prompt_sha256": "28a56f7b968f4b4d6306395c5fc1435359135b28d09d7204a62a992f65bfb431"
+  },
+  {
+    "mode": 3,
+    "case": "classmate",
+    "before": "我给欣欣同学发了上课通知。",
+    "after": "我给欣欣同学发了上课通知。",
+    "http_status": 200,
+    "elapsed_ms": 1793,
+    "pass": true,
+    "required": [
+      "欣欣同学"
+    ],
+    "forbidden": [
+      "星星同学"
+    ],
+    "prompt_sha256": "e4ebd84ce948f596fc24c6b6a10cb2a03ee04fb0d2bb97ae8c79d082e17e9c05"
+  },
+  {
+    "mode": 3,
+    "case": "shortnames",
+    "before": "我开着保益读屏和无障碍服务，今天老师还点名了。",
+    "after": "我开启了保益读屏和无障碍服务，今天老师还点名了。",
+    "http_status": 200,
+    "elapsed_ms": 1574,
+    "pass": true,
+    "required": [
+      "保益读屏",
+      "无障碍服务",
+      "点名"
+    ],
+    "forbidden": [
+      "保益悦听",
+      "点明"
+    ],
+    "prompt_sha256": "d4550a504b9ffc0dcd3dc5ead0a9c65a5b51178237336d52b192c1e3820dd45a"
+  },
+  {
+    "mode": 1,
+    "case": "disabled_control",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我用天坛读屏和宝易悦听，点名安卓也装了，讯飞的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 2123,
+    "note": "Comparison only; no requirement that the base model leave every error untouched."
+  },
+  {
+    "mode": 2,
+    "case": "disabled_control",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我用天坦读屏和保益悦听，点名安卓也装了，讯飞的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 2273,
+    "note": "Comparison only; no requirement that the base model leave every error untouched."
+  },
+  {
+    "mode": 3,
+    "case": "disabled_control",
+    "before": "我用天坛读屏和宝易悦听，点名安卓也装了，新言的语音输入很好用。",
+    "after": "我使用天坛读屏和宝易悦听，点名安卓也已安装，新言的语音输入很好用。",
+    "http_status": 200,
+    "elapsed_ms": 1652,
+    "note": "Comparison only; no requirement that the base model leave every error untouched."
+  }
+]
