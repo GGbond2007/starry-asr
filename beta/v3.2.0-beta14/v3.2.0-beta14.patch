@@ -1,0 +1,1171 @@
+--- a/app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java
++++ b/app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java
+@@ -4,6 +4,8 @@
+ import android.app.NotificationChannel;
+ import android.app.NotificationManager;
+ import android.content.Intent;
++import android.content.Context;
++import android.content.ContextParams;
+ import android.content.pm.ServiceInfo;
+ import android.media.AudioFormat;
+ import android.media.AudioRecord;
+@@ -49,388 +51,495 @@
+     // 录音什么时候结束，完全交给输入法/系统调用 stopListening 或用户取消。
+     private static final int SAMPLE_RATE = 16000;
+     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+-    private volatile boolean cancelled = false;
+-    private volatile boolean recording = false;
+-    private AudioRecord audioRecord;
+-    private volatile long sessionToken = 0;
++    // This lock covers only AudioRecord ownership, nonblocking reads and PCM copies.
++    // No SDK, network, LLM, callback, thread join or SDK close may run under it.
++    private final Object audioLock = new Object();
++    private final java.util.HashSet<Session> sessions = new java.util.HashSet<>();
++    private volatile Session currentSession;
++    private volatile long generation;
++    private volatile boolean destroyed;
++    private static final int CAPTURE_FRAME_BYTES = 640; // 20 ms, 16 kHz mono PCM16
++    // A watchdog for repeated read()==0, including hardware stalls. Silent PCM is data.
++    private static final long NO_DATA_TIMEOUT_MS = 5000;
++
++    private final class Session {
++        final long id;
++        final Callback callback;
++        final String engineId;
++        final String language;
++        final Context microphoneContext;
++        final ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
++        final ArrayList<byte[]> sogouSegments = new ArrayList<>();
++        final ByteArrayOutputStream segmentOut = new ByteArrayOutputStream();
++        final boolean sogouLongSeg;
++        final int segmentMinBytes, segmentMaxBytes, silenceRms;
++        final StreamPipeline stream;
++        final java.util.concurrent.atomic.AtomicBoolean resultStarted = new java.util.concurrent.atomic.AtomicBoolean();
++        volatile boolean cancelled, stopRequested, captureEnded, terminal;
++        volatile int audioError;
++        boolean endSent; // main thread only
++        AudioRecord record; // audioLock only; never a global or another session's record
++        boolean recordStarted;
++        long stopAtMs;
++        int segmentBytes, silenceBytes;
++
++        Session(long id, Callback callback, String language, Context microphoneContext) {
++            this.id = id;
++            this.callback = callback;
++            this.language = language;
++            this.microphoneContext = microphoneContext;
++            engineId = AsrPreferences.getEngineId(OfflineRecognitionService.this);
++            sogouLongSeg = AsrPreferences.ENGINE_SOGOU_ONLINE.equals(engineId)
++                    && AsrPreferences.getSogouLongSegmentEnabled(OfflineRecognitionService.this);
++            segmentMinBytes = SAMPLE_RATE * 2 * AsrPreferences.getSogouSegmentMinSec(OfflineRecognitionService.this);
++            segmentMaxBytes = SAMPLE_RATE * 2 * AsrPreferences.getSogouSegmentMaxSec(OfflineRecognitionService.this);
++            silenceRms = AsrPreferences.getSogouSilenceRms(OfflineRecognitionService.this);
++            stream = ("doubao_online".equals(engineId) || "doubao_offline".equals(engineId)
++                    || "msc64".equals(engineId)) ? new StreamPipeline(this) : null;
++        }
++    }
++
++    private boolean live(Session s) {
++        return !destroyed && currentSession == s && !s.cancelled && !s.terminal;
++    }
++
++    private void event(Session s, String fact) {
++        AppLog.log("session=" + s.id + " " + fact);
++    }
++
++    private void post(Session s, Runnable action) {
++        synchronized (audioLock) {
++            if (live(s)) mainHandler.postAtTime(action, s, android.os.SystemClock.uptimeMillis());
++        }
++    }
+ 
+     @Override
+     protected void onStartListening(Intent recognizerIntent, Callback listener) {
+-        AppLog.log("RecognitionService 被调用，当前引擎：" + AsrEngineManager.getCurrentEngineName(this));
+-        cancelled = false;
+-        recording = true;
+-        final long myToken = ++sessionToken;
++        if (destroyed) return;
++        Session previous = currentSession;
++        if (previous != null) invalidate(previous, "SUPERSEDED");
++        // API31+: create this context synchronously on the RecognitionService main looper.
++        // The framework then delegates microphone permission/AppOps lifetime to AudioRecord
++        // instead of keeping a second recording operation alive until final LLM results.
++        final Context microphoneContext;
++        try {
++            microphoneContext = android.os.Build.VERSION.SDK_INT >= 31
++                    ? createContext(new ContextParams.Builder()
++                            .setNextAttributionSource(listener.getCallingAttributionSource()).build())
++                    : this;
++        } catch (Throwable t) {
++            AppLog.log("START_REJECTED microphone_attribution exception=" + t.getClass().getSimpleName());
++            try { listener.error(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS); }
++            catch (Exception ignored) {}
++            return;
++        }
++        Session s = new Session(++generation, listener, normalizeLanguage(
++                recognizerIntent == null ? null : recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)),
++                microphoneContext);
++        synchronized (audioLock) {
++            currentSession = s;
++            sessions.add(s);
++        }
++        event(s, "START engine=" + s.engineId);
+         startMicForeground();
+-
+-        if (AsrPreferences.ENGINE_MSC.equals(AsrPreferences.getEngineId(this))) prewarmMscPlugin();
+-        final String language = normalizeLanguage(
+-                recognizerIntent == null ? null : recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)
+-        );
+-
+-        mainHandler.post(() -> {
++        if (AsrPreferences.ENGINE_MSC.equals(s.engineId)) prewarmMscPlugin();
++        post(s, () -> {
++            if (!live(s) || s.captureEnded || s.stopRequested) return;
+             try {
+-                listener.readyForSpeech(new Bundle());
+-                listener.beginningOfSpeech();
+-            } catch (Exception ignored) {}
++                s.callback.readyForSpeech(new Bundle());
++                if (live(s) && !s.stopRequested) s.callback.beginningOfSpeech();
++            } catch (Exception e) { clientDisconnected(s); }
+         });
+-
+-        new Thread(() -> {
+-            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) {}
+-            ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
+-            ArrayList<byte[]> sogouSegments = new ArrayList<>();
+-            ByteArrayOutputStream sogouSegmentOut = new ByteArrayOutputStream();
+-            int totalBytes = 0;
+-            int segmentBytes = 0;
+-            int silenceBytesAfterMin = 0;
+-            long started = System.currentTimeMillis();
+-            final boolean sogouLongSeg = AsrPreferences.ENGINE_SOGOU_ONLINE.equals(AsrPreferences.getEngineId(this)) && AsrPreferences.getSogouLongSegmentEnabled(this);
+-            final int sogouMinBytes = SAMPLE_RATE * 2 * AsrPreferences.getSogouSegmentMinSec(this);
+-            final int sogouMaxBytes = SAMPLE_RATE * 2 * AsrPreferences.getSogouSegmentMaxSec(this);
+-            final int sogouSilenceRms = AsrPreferences.getSogouSilenceRms(this);
+-            final int sogouSilenceNeedBytes = SAMPLE_RATE * 2 * 8 / 10; // 约 0.8 秒静音
+-            if (sogouLongSeg) AppLog.diag(this, "搜狗短语音60秒分段开启 minBytes=" + sogouMinBytes + ", maxBytes=" + sogouMaxBytes + ", silenceRms=" + sogouSilenceRms);
+-            boolean sherpaStreaming = false;
+-            SherpaNcnnEngine.StreamSession streamSession = null;
+-            // ★ 豆包走 batch 模式——流式模式 SAMICoreProcess 跨线程调用导致 input audio length: 0
+-            // batch 模式在同一线程内完成 CreateHandle + Process，SDK 内部音频计数正常
+-            // 已包含全部修复：no removeSilence + force_asr_twopass + 3s/8s 等待
+-            boolean doubaoStreaming = "doubao_online".equals(AsrPreferences.getEngineId(this)) || "doubao_offline".equals(AsrPreferences.getEngineId(this));
+-            // ★ MSC64 内置引擎走流式：系统级语音输入路径，松手后一次性上屏（与豆包一致）
+-            boolean msc64Streaming = "msc64".equals(AsrPreferences.getEngineId(this));
+-            final java.util.concurrent.atomic.AtomicReference<Msc64StreamSession> mssRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+-            final java.util.concurrent.atomic.AtomicBoolean mssReady = new java.util.concurrent.atomic.AtomicBoolean(false);
+-            final java.util.concurrent.atomic.AtomicBoolean mssFailed = new java.util.concurrent.atomic.AtomicBoolean(false);
+-            // ★ 流式变量提前声明——while 循环和 finally 都要访问
+-            final java.util.concurrent.LinkedBlockingQueue<byte[]> audioQueue = new java.util.concurrent.LinkedBlockingQueue<>(10000);
+-            final java.util.concurrent.atomic.AtomicReference<DoubaoOnlineEngine.StreamSession> ssRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+-            final java.util.concurrent.atomic.AtomicBoolean ssReady = new java.util.concurrent.atomic.AtomicBoolean(false);
+-            final java.util.concurrent.atomic.AtomicBoolean ssFailed = new java.util.concurrent.atomic.AtomicBoolean(false);
+-            String[] lastPartial = new String[]{""};
+-            AudioRecord localRecord = null;
++        new Thread(() -> runSession(s), "asr-capture-" + s.id).start();
++    }
++
++    private void runSession(Session s) {
++        try {
+             try {
+-                // ★ 先启动录音，再异步创建 StreamSession——用户按下后立即开始录音
+-                // 避免用户等 CreateHandle+WS 握手时以为没反应就松手
+-                if (sherpaStreaming) streamSession = SherpaNcnnEngine.createStreamSession(this);
+-                int minBuffer = AudioRecord.getMinBufferSize(
+-                        SAMPLE_RATE,
+-                        AudioFormat.CHANNEL_IN_MONO,
+-                        AudioFormat.ENCODING_PCM_16BIT
+-                );
+-                if (minBuffer <= 0) minBuffer = SAMPLE_RATE * 2;
+-                int bufferSize = Math.max(minBuffer, SAMPLE_RATE * 2);
+-                byte[] buffer = new byte[bufferSize];
+-
+-                AudioRecord localRecord0 = createAudioRecord(bufferSize, MediaRecorder.AudioSource.MIC);
+-                audioRecord = localRecord0;
+-                if (audioRecord == null || audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+-                    try { if (localRecord0 != null) localRecord0.release(); } catch (Exception ignored) {}
+-                    audioRecord = createAudioRecord(bufferSize, MediaRecorder.AudioSource.VOICE_RECOGNITION);
+-                }
+-                localRecord = audioRecord;
+-
+-                if (localRecord != null && localRecord.getState() == AudioRecord.STATE_INITIALIZED) {
+-                    localRecord.startRecording();
+-                    Log.i(TAG, "recording started, language=" + language + ", buffer=" + bufferSize);
+-                    AppLog.log("开始录音，language=" + language + ", buffer=" + bufferSize);
+-
+-                    // ★ 录音启动后再异步创建豆包 StreamSession
+-                    // WS 握手期间音频帧先用队列缓冲，握手完成后 flush
+-if (doubaoStreaming) {
+-                        DoubaoOnlineEngine.preInit(this); // 确保so已加载（异步，不阻塞）
+-                        new Thread("Doubao-StreamInit") {
+-                            @Override public void run() {
+-                                try {
+-                                    AppLog.diag(OfflineRecognitionService.this, "豆包[流式] 开始异步创建 StreamSession");
+-                                    DoubaoOnlineEngine.StreamSession ss = DoubaoOnlineEngine.createStreamSession(OfflineRecognitionService.this);
+-                                    ssRef.set(ss);
+-                                    ssReady.set(true);
+-                                    AppLog.diag(OfflineRecognitionService.this, "豆包[流式] StreamSession 已就绪，flush缓冲队列");
+-                                    // flush 缓冲的音频帧
+-                                    byte[] buffered;
+-                                    while ((buffered = audioQueue.poll()) != null) {
+-                                        ss.accept(buffered);
+-                                    }
+-                                } catch (Throwable t) {
+-                                    AppLog.diag(OfflineRecognitionService.this, "豆包[流式] StreamSession 创建失败 " + t);
+-                                    ssFailed.set(true);
+-                                }
+-                            }
+-                        }.start();
+-                        AppLog.diag(this, "豆包[流式] 录音已启动，StreamSession 异步创建中（音频帧缓冲中）");
++                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); }
++                catch (Throwable ignored) {}
++                capture(s);
++            } catch (Throwable t) {
++                if (live(s) && !s.stopRequested) {
++                    s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                    event(s, "READ_ERROR exception=" + t.getClass().getSimpleName());
++                }
++            } finally {
++                synchronized (audioLock) { endCaptureLocked(s, false); }
++                post(s, () -> captureEndedOnMain(s));
++            }
++            if (!live(s)) return;
++            if (s.audioError != 0) { finishError(s, s.audioError); return; }
++            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND); }
++            catch (Throwable ignored) {}
++            // captureEnded is published under audioLock, after the last frame (including drain).
++            short[] pcm = bytesToShorts(s.pcmOut.toByteArray());
++            AudioStats stats = analyzePcm(pcm);
++            event(s, "CAPTURE_ENDED samples=" + pcm.length + " peak=" + stats.peak);
++            if (pcm.length < SAMPLE_RATE / 4) {
++                if (s.stream != null) s.stream.abandon();
++                showToast(s, "录音太短或为空，请按住说完后再松开");
++                finishWithResult(s, "");
++                return;
++            }
++            if (stats.peak < 80) {
++                if (s.stream != null) s.stream.abandon();
++                showToast(s, "录音音量过低，请检查麦克风权限/系统语音输入权限");
++                finishWithResult(s, "");
++                return;
++            }
++            if (s.stream != null && s.stream.finishOrFallback()) {
++                if ("msc64".equals(s.engineId)) {
++                    String text = s.stream.text == null ? "" : s.stream.text.trim();
++                    finishWithResult(s, text.isEmpty() ? "未识别到文字" : text);
++                } else deliverStreamText(s, s.stream.text);
++                return;
++            }
++            if (!live(s)) return;
++            AsrResult r;
++            if (s.sogouLongSeg) {
++                byte[] tail = s.segmentOut.toByteArray();
++                if (tail.length > 0) s.sogouSegments.add(tail);
++            }
++            if (s.sogouLongSeg && !s.sogouSegments.isEmpty()) r = transcribeSogouSegments(s, s.sogouSegments);
++            else r = AsrEngineManager.transcribeWithoutCorrection(this, pcm, SAMPLE_RATE);
++            if (!live(s)) { event(s, "RESULT_DROPPED after_engine"); return; }
++            if ("doubao_online".equals(s.engineId) || "doubao_offline".equals(s.engineId)) {
++                deliverStreamText(s, r == null ? null : r.text);
++            } else if ("msc64".equals(s.engineId)) {
++                finishWithResult(s, r != null && r.ok && r.text != null ? r.text.trim() : "");
++            } else if (r == null || !r.ok) {
++                showToast(s, r == null || r.message == null || r.message.trim().isEmpty() ? "识别失败" : r.message.trim());
++                finishWithResult(s, "");
++            } else {
++                String text = r.text == null ? "" : r.text.trim();
++                if (text.isEmpty() || "未识别到文字".equals(text)) {
++                    showToast(s, "未识别到文字");
++                    text = "";
++                }
++                finishWithResult(s, text);
++            }
++        } catch (Throwable t) {
++            event(s, "RECOGNITION_ERROR exception=" + t.getClass().getSimpleName());
++            finishError(s, SpeechRecognizer.ERROR_SERVER);
++        } finally {
++            if (s.stream != null) s.stream.abandon();
++            synchronized (audioLock) { sessions.remove(s); }
++        }
++    }
++
++    private boolean mayCapture(Session s) {
++        return live(s) && !s.stopRequested && !s.captureEnded;
++    }
++
++    private void capture(Session s) throws Exception {
++        if (!mayCapture(s)) return;
++        int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
++                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
++        int bufferSize = Math.max(minBuffer, SAMPLE_RATE * 2);
++        // Construction can be slow: never make cancel wait for it. A late candidate is
++        // released without startRecording. Publication + start are atomic with cancel.
++        AudioRecord candidate = createAudioRecord(s, bufferSize, MediaRecorder.AudioSource.MIC);
++        if (candidate == null || candidate.getState() != AudioRecord.STATE_INITIALIZED) {
++            if (candidate != null) { try { candidate.release(); } catch (Throwable ignored) {} }
++            if (!mayCapture(s)) return;
++            candidate = createAudioRecord(s, bufferSize, MediaRecorder.AudioSource.VOICE_RECOGNITION);
++        }
++        synchronized (audioLock) {
++            if (!mayCapture(s)) {
++                if (candidate != null) {
++                    try {
++                        candidate.release();
++                        event(s, "MIC_RELEASED late_candidate stop_to_release_ms=" + (s.stopAtMs == 0 ? -1
++                                : android.os.SystemClock.elapsedRealtime() - s.stopAtMs));
++                    } catch (Throwable t) { event(s, "MIC_RELEASE_FAILED exception=" + t.getClass().getSimpleName()); }
++                }
++                return;
++            }
++            if (candidate == null || candidate.getState() != AudioRecord.STATE_INITIALIZED) {
++                if (candidate != null) { try { candidate.release(); } catch (Throwable ignored) {} }
++                s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                event(s, "READ_ERROR init_failed");
++                return;
++            }
++            s.record = candidate;
++            candidate.startRecording();
++            s.recordStarted = true;
++            event(s, "MIC_STARTED");
++        }
++        if (s.stream != null) s.stream.start();
++        byte[] frame = new byte[CAPTURE_FRAME_BYTES];
++        long lastDataMs = android.os.SystemClock.elapsedRealtime();
++        while (mayCapture(s)) {
++            int n;
++            synchronized (audioLock) {
++                if (!mayCapture(s) || s.record == null) break;
++                n = s.record.read(frame, 0, frame.length, AudioRecord.READ_NON_BLOCKING);
++                if (n > 0) appendFrameLocked(s, Arrays.copyOf(frame, n), true);
++                else if (n < 0) {
++                    s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                    event(s, "READ_ERROR code=" + n);
++                    break;
++                }
++            }
++            if (n > 0) lastDataMs = android.os.SystemClock.elapsedRealtime();
++            else if (android.os.SystemClock.elapsedRealtime() - lastDataMs >= NO_DATA_TIMEOUT_MS) {
++                synchronized (audioLock) {
++                    if (mayCapture(s)) {
++                        s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                        event(s, "READ_ERROR no_data_ms=" + (android.os.SystemClock.elapsedRealtime() - lastDataMs));
+                     }
+-                    // ★ MSC64 流式：异步创建 Msc64StreamSession（不阻塞录音循环）
+-                    if (msc64Streaming) {
+-                        new Thread("Msc64-StreamInit") {
+-                            @Override public void run() {
+-                                try {
+-                                    AppLog.diag(OfflineRecognitionService.this, "MSC64[流式] 开始异步创建 StreamSession");
+-                                    Msc64StreamSession mss = new Msc64StreamSession(OfflineRecognitionService.this);
+-                                    mssRef.set(mss);
+-                                    mssReady.set(true);
+-                                    AppLog.diag(OfflineRecognitionService.this, "MSC64[流式] StreamSession 已就绪，flush缓冲队列");
+-                                    byte[] buffered;
+-                                    while ((buffered = audioQueue.poll()) != null) {
+-                                        mss.accept(buffered);
+-                                    }
+-                                } catch (Throwable t) {
+-                                    AppLog.diag(OfflineRecognitionService.this, "MSC64[流式] StreamSession 创建失败 " + t);
+-                                    mssFailed.set(true);
+-                                }
+-                            }
+-                        }.start();
+-                        AppLog.diag(this, "MSC64[流式] 录音已启动，StreamSession 异步创建中（音频帧缓冲中）");
++                }
++                break;
++            }
++            // Nonblocking reads with short frames; no busy spin on an empty input buffer.
++            Thread.sleep(n == 0 ? 10 : 2);
++        }
++    }
++
++    // Called only under audioLock; no stream SDK work takes place here.
++    private void appendFrameLocked(Session s, byte[] chunk, boolean notify) {
++        s.pcmOut.write(chunk, 0, chunk.length);
++        if (s.sogouLongSeg) {
++            s.segmentOut.write(chunk, 0, chunk.length);
++            s.segmentBytes += chunk.length;
++            int rms = calculateRmsLinear(chunk, chunk.length);
++            if (s.segmentBytes >= s.segmentMinBytes && rms <= s.silenceRms) s.silenceBytes += chunk.length;
++            else if (rms > s.silenceRms) s.silenceBytes = 0;
++            if ((s.segmentBytes >= s.segmentMinBytes && s.silenceBytes >= SAMPLE_RATE * 2 * 8 / 10)
++                    || s.segmentBytes >= s.segmentMaxBytes) {
++                byte[] segment = s.segmentOut.toByteArray();
++                if (segment.length > SAMPLE_RATE / 2) s.sogouSegments.add(segment);
++                s.segmentOut.reset();
++                s.segmentBytes = 0;
++                s.silenceBytes = 0;
++            }
++        }
++        if (s.stream != null) s.stream.enqueue(chunk);
++        if (notify) {
++            float rms = calculateRmsDb(chunk, chunk.length);
++            post(s, () -> {
++                if (!live(s) || s.stopRequested || s.captureEnded) return;
++                try {
++                    s.callback.rmsChanged(rms);
++                    if (live(s) && !s.stopRequested) s.callback.bufferReceived(chunk);
++                } catch (Exception e) { clientDisconnected(s); }
++            });
++        }
++    }
++
++    private void endCaptureLocked(Session s, boolean drain) {
++        if (s.captureEnded) return;
++        if (drain && s.record != null && s.recordStarted && !s.cancelled) {
++            // Bound both elapsed time and bytes; copy precisely n bytes into ALL paths.
++            // Only READ_NON_BLOCKING, PCM copies and queue offers occur while draining.
++            byte[] tail = new byte[CAPTURE_FRAME_BYTES];
++            long until = android.os.SystemClock.elapsedRealtime() + 20;
++            int drained = 0;
++            try {
++                while (drained < SAMPLE_RATE * 2 && android.os.SystemClock.elapsedRealtime() < until) {
++                    int n = s.record.read(tail, 0, Math.min(tail.length, SAMPLE_RATE * 2 - drained), AudioRecord.READ_NON_BLOCKING);
++                    if (n < 0) {
++                        s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                        event(s, "READ_ERROR drain_code=" + n);
+                     }
+-                    while (recording && !cancelled) {
+-                        int read = localRecord.read(buffer, 0, buffer.length);
+-                        if (read > 0) {
+-                            byte[] chunk = new byte[read];
+-                            System.arraycopy(buffer, 0, chunk, 0, read);
+-                            pcmOut.write(buffer, 0, read);
+-                            totalBytes += read;
+-                            if (sogouLongSeg) {
+-                                sogouSegmentOut.write(buffer, 0, read);
+-                                segmentBytes += read;
+-                                int chunkRms = calculateRmsLinear(buffer, read);
+-                                if (segmentBytes >= sogouMinBytes && chunkRms <= sogouSilenceRms) silenceBytesAfterMin += read;
+-                                else if (chunkRms > sogouSilenceRms) silenceBytesAfterMin = 0;
+-                                boolean cutBySilence = segmentBytes >= sogouMinBytes && silenceBytesAfterMin >= sogouSilenceNeedBytes;
+-                                boolean cutByMax = segmentBytes >= sogouMaxBytes;
+-                                if (cutBySilence || cutByMax) {
+-                                    byte[] seg = sogouSegmentOut.toByteArray();
+-                                    if (seg.length > SAMPLE_RATE / 2) {
+-                                        sogouSegments.add(seg);
+-                                        AppLog.diag(this, "搜狗短语音切段 index=" + sogouSegments.size() + ", bytes=" + seg.length + ", reason=" + (cutBySilence ? "silence" : "max"));
+-                                    }
+-                                    sogouSegmentOut.reset();
+-                                    segmentBytes = 0;
+-                                    silenceBytesAfterMin = 0;
+-                                }
+-                            }
+-                            if (streamSession != null) {
+-                                short[] chunkPcm = bytesToShorts(chunk);
+-                                String partial = streamSession.accept(chunkPcm);
+-                                if (partial != null && partial.trim().length() > 0 && !partial.equals(lastPartial[0])) {
+-                                    lastPartial[0] = partial;
+-                                    sendPartialResult(listener, partial);
+-                                }
+-                                if (AsrPreferences.getSherpaEndpointEnabled(this) && streamSession.isEndpoint() && totalBytes > SAMPLE_RATE) {
+-                                    recording = false;
+-                                }
+-                            }
+-                            // ★ 豆包流式：握手完成后直接喂，未完成时入队列缓冲
+-                            if (doubaoStreaming) {
+-                                if (ssReady.get() && ssRef.get() != null) {
+-                                    ssRef.get().accept(chunk);
+-                                    // ★★ 用户要求：豆包流式不实时上屏中间结果，累积到松手后一次性上屏
+-                                    // 否则第一词就上屏，用户还按着就已经发送了
+-                                } else if (!ssFailed.get()) {
+-                                    // 握手进行中，音频帧入队列
+-                                    audioQueue.offer(chunk);
+-                                }
+-                            }
+-                            // ★ MSC64 流式：QISRSessionBegin 完成后直接喂
+-                            if (msc64Streaming) {
+-                                if (mssReady.get() && mssRef.get() != null) {
+-                                    mssRef.get().accept(chunk);
+-                                } else if (!mssFailed.get()) {
+-                                    audioQueue.offer(chunk);
+-                                }
+-                            }
+-                            float rms = calculateRmsDb(buffer, read);
+-                            mainHandler.post(() -> {
+-                                try {
+-                                    listener.rmsChanged(rms);
+-                                    listener.bufferReceived(chunk);
+-                                } catch (Exception ignored) {}
+-                            });
+-                        } else {
+-                            Log.w(TAG, "AudioRecord.read returned " + read);
+-                            try { Thread.sleep(10); } catch (InterruptedException ignored) {}
+-                        }
++                    if (n <= 0) break;
++                    appendFrameLocked(s, Arrays.copyOf(tail, n), false);
++                    drained += n;
++                }
++            } catch (Throwable t) {
++                s.audioError = SpeechRecognizer.ERROR_AUDIO;
++                event(s, "READ_ERROR drain_exception=" + t.getClass().getSimpleName());
++            }
++            if (drained > 0) event(s, "TAIL_DRAINED bytes=" + drained);
++        }
++        AudioRecord owned = s.record;
++        s.record = null;
++        if (owned != null) {
++            try { if (s.recordStarted) owned.stop(); }
++            catch (Throwable t) { event(s, "MIC_STOP_FAILED exception=" + t.getClass().getSimpleName()); }
++            try {
++                owned.release();
++                event(s, "MIC_RELEASED stop_to_release_ms=" + (s.stopAtMs == 0 ? -1
++                        : android.os.SystemClock.elapsedRealtime() - s.stopAtMs));
++            } catch (Throwable t) { event(s, "MIC_RELEASE_FAILED exception=" + t.getClass().getSimpleName()); }
++        }
++        s.captureEnded = true;
++    }
++
++    // The mic is already gone here. AsrWarmService remains foreground in :asr
++    // while SDK/HTTP/LLM work completes; do not retain this service's microphone FGS.
++    private void captureEndedOnMain(Session s) {
++        if (!live(s)) return;
++        if (currentSession == s && generation == s.id) {
++            try { stopForeground(true); } catch (Throwable ignored) {}
++        }
++        if (s.endSent) return;
++        s.endSent = true;
++        try {
++            s.callback.endOfSpeech();
++            event(s, "END_OF_SPEECH");
++        } catch (Exception e) { clientDisconnected(s); }
++    }
++
++    private void invalidate(Session s, String reason) {
++        long receivedAtMs = android.os.SystemClock.elapsedRealtime();
++        synchronized (audioLock) {
++            boolean pendingResult = !s.terminal && s.resultStarted.get();
++            // Linearize cancellation with publication + startRecording. The only work
++            // that can precede this lock is a short nonblocking read or AudioRecord op.
++            s.cancelled = true;
++            s.terminal = true;
++            if (s.stopAtMs == 0) s.stopAtMs = receivedAtMs;
++            if (pendingResult) event(s, "RESULT_DROPPED " + reason);
++            mainHandler.removeCallbacksAndMessages(s);
++            endCaptureLocked(s, false);
++        }
++        // No more PCM can be appended once captureEnded is published.
++        if (s.stream != null) s.stream.abandon();
++        if (currentSession == s && generation == s.id) {
++            try { stopForeground(true); } catch (Throwable ignored) {}
++        }
++    }
++
++    private void clientDisconnected(Session s) {
++        // A failed nonterminal callback otherwise leaves the framework session/AppOps busy.
++        // Callback.error queues the framework reset before attempting its remote callback.
++        final boolean resetFramework = live(s);
++        event(s, "CLIENT_DISCONNECTED");
++        invalidate(s, "client_disconnected");
++        if (resetFramework && !destroyed && currentSession == s && generation == s.id) {
++            try { s.callback.error(SpeechRecognizer.ERROR_CLIENT); }
++            catch (Exception ignored) {}
++            event(s, "CLIENT_SESSION_RESET");
++        }
++    }
++
++    private void finishError(Session s, int error) {
++        post(s, () -> {
++            if (!live(s)) return;
++            captureEndedOnMain(s);
++            if (!live(s)) return;
++            s.terminal = true;
++            mainHandler.removeCallbacksAndMessages(s);
++            try { s.callback.error(error); event(s, "ERROR code=" + error); }
++            catch (Exception e) { clientDisconnected(s); }
++            stopForegroundDelayed(s);
++        });
++    }
++
++    private interface StreamHandle {
++        void accept(byte[] chunk);
++        String finish();
++        void close();
++    }
++
++    // One worker owns successful SDK init -> ordered accept -> finish -> finally close.
++    // The queue includes pre-init PCM and stop's tail; none of these calls holds audioLock.
++    private final class StreamPipeline {
++        final Session owner;
++        final java.util.concurrent.LinkedBlockingQueue<byte[]> queue = new java.util.concurrent.LinkedBlockingQueue<>();
++        final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
++        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
++        volatile boolean started, initialized, abandoned, finishRequested, successful;
++        volatile String text;
++
++        StreamPipeline(Session owner) { this.owner = owner; }
++        void enqueue(byte[] chunk) { if (!abandoned) queue.offer(chunk); }
++        void abandon() {
++            synchronized (this) { abandoned = true; }
++            queue.clear();
++        }
++        void start() {
++            synchronized (this) {
++                if (started || abandoned || !live(owner)) return;
++                started = true;
++            }
++            new Thread(this::run, "asr-stream-" + owner.id).start();
++        }
++        void run() {
++            StreamHandle handle = null;
++            try {
++                if (abandoned || !live(owner)) return;
++                if ("msc64".equals(owner.engineId)) {
++                    final Msc64StreamSession sdk = new Msc64StreamSession(OfflineRecognitionService.this);
++                    handle = new StreamHandle() {
++                        public void accept(byte[] chunk) { sdk.accept(chunk); }
++                        public String finish() { return sdk.finish(); }
++                        public void close() { sdk.close(); }
++                    };
++                } else {
++                    DoubaoOnlineEngine.preInit(OfflineRecognitionService.this);
++                    final DoubaoOnlineEngine.StreamSession sdk = DoubaoOnlineEngine.createStreamSession(OfflineRecognitionService.this);
++                    handle = new StreamHandle() {
++                        public void accept(byte[] chunk) { sdk.accept(chunk); }
++                        public String finish() { return sdk.finish(); }
++                        public void close() { sdk.close(); }
++                    };
++                }
++                synchronized (this) {
++                    if (abandoned || !live(owner)) {
++                        event(owner, "STREAM_INIT_DROPPED");
++                        return; // finally closes this local resource; no publish or flush
+                     }
+-                } else {
+-                    Log.e(TAG, "AudioRecord init failed");
+-                    AppLog.log("ERROR AudioRecord 初始化失败");
+-                }
+-            } catch (Exception e) {
+-                Log.e(TAG, "recording exception", e);
+-                AppLog.error("录音异常", e);
+-            } finally {
+-                // Only clean up AudioRecord if this session still owns it
+-                if (audioRecord == localRecord) {
+-                    recording = false;
+-                    // ★★ 防吞字：stop 前排空 AudioRecord 缓冲区——松手瞬间缓冲区里还有
+-                    //    未读的音频帧，直接 stop 会丢弃（用户报"结尾吞掉最后的字"，
+-                    //    非识别问题，是录音缓冲区截断）。非阻塞 read 排空后喂给引擎。
+-                    try {
+-                        if (localRecord != null) {
+-                            byte[] drain = new byte[8192];
+-                            int drained = 0;
+-                            long drainStart = System.currentTimeMillis();
+-                            while (System.currentTimeMillis() - drainStart < 150) {
+-                                int n = localRecord.read(drain, 0, drain.length, AudioRecord.READ_NON_BLOCKING);
+-                                if (n <= 0) break;
+-                                drained += n;
+-                                if (streamSession != null) {
+-                                    short[] chunkPcm = bytesToShorts(drain);
+-                                    streamSession.accept(chunkPcm);
+-                                }
+-                                if (doubaoStreaming && ssReady.get() && ssRef.get() != null) {
+-                                    ssRef.get().accept(java.util.Arrays.copyOfRange(drain, 0, n));
+-                                }
+-                                if (msc64Streaming && mssReady.get() && mssRef.get() != null) {
+-                                    mssRef.get().accept(java.util.Arrays.copyOfRange(drain, 0, n));
+-                                }
+-                            }
+-                            if (drained > 0) AppLog.diag(this, "录音收尾排空缓冲区 " + drained + " 字节（防吞字）");
+-                        }
+-                    } catch (Throwable ignored) {}
+-                    try { if (localRecord != null) localRecord.stop(); } catch (Exception ignored) {}
+-                    try { if (localRecord != null) localRecord.release(); } catch (Exception ignored) {}
+-                    audioRecord = null;
+-                }
+-                // Only proceed with recognition if this session is still active and not cancelled
+-                if (!cancelled && myToken == sessionToken) {
+-                    try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND); } catch (Throwable ignored) {}
+-                    if (sogouLongSeg) {
+-                        byte[] lastSeg = sogouSegmentOut.toByteArray();
+-                        if (lastSeg.length > 0) {
+-                            sogouSegments.add(lastSeg);
+-                            AppLog.diag(this, "搜狗短语音追加尾段 index=" + sogouSegments.size() + ", bytes=" + lastSeg.length);
+-                        }
+-                    }
+-                    byte[] pcmBytes = pcmOut.toByteArray();
+-                    short[] pcm = bytesToShorts(pcmBytes);
+-                    AudioStats stats = analyzePcm(pcm);
+-                    Log.i(TAG, "recording stopped bytes=" + totalBytes + ", ms=" + (System.currentTimeMillis() - started) + ", samples=" + pcm.length + ", peak=" + stats.peak + ", rms=" + stats.rms);
+-                    AppLog.diag(this, "录音结束 bytes=" + totalBytes + ", samples=" + pcm.length + ", peak=" + stats.peak + ", rms=" + stats.rms);
+-                    if (pcm.length < SAMPLE_RATE / 4) {
+-                        showToast("录音太短或为空，请按住说完后再松开");
+-                        finishWithResult(listener, "");
++                    initialized = true;
++                }
++                ready.countDown();
++                while (!abandoned && live(owner)) {
++                    byte[] chunk = queue.poll(10, java.util.concurrent.TimeUnit.MILLISECONDS);
++                    if (chunk != null) {
++                        if (abandoned || !live(owner)) return;
++                        handle.accept(chunk);
++                    } else if (owner.captureEnded && finishRequested && queue.isEmpty()) {
++                        // poll() may have returned empty BEFORE stop enqueued its tail.
++                        // captureEnded's volatile publication means no future producer;
++                        // recheck the queue after that publication, never finish ahead of it.
++                        if (abandoned || !live(owner)) return;
++                        text = handle.finish();
++                        successful = true;
+                         return;
+                     }
+-                    if (stats.peak < 80) {
+-                        showToast("录音音量过低，请检查麦克风权限/系统语音输入权限");
+-                        finishWithResult(listener, "");
+-                        return;
+-                    }
+-                    if (streamSession != null) {
+-                        String text = streamSession.finish();
+-                        if (text == null || text.trim().isEmpty()) text = "未识别到文字";
+-                        finishWithResult(listener, text.trim());
+-                    } else if (msc64Streaming && mssReady.get() && mssRef.get() != null) {
+-                        // ★ MSC64 流式：松手后调 finish() 等 QISRGetResult 定稿
+-                        // 大模型修正已统一移至 finishWithResult 收口（全引擎覆盖）
+-                        Msc64StreamSession mss = mssRef.get();
+-                        String text = mss.finish();
+-                        AppLog.diag(this, "MSC64[流式] 最终结果 text=" + text);
+-                        String t = text == null ? "" : text.trim();
+-                        if (t.isEmpty()) t = "未识别到文字";
+-                        finishWithResult(listener, t);
+-                    } else if (msc64Streaming && !mssReady.get() && !mssFailed.get()) {
+-                        // StreamSession 还没创建完，用户就松手了——最多等 2 秒
+-                        AppLog.diag(this, "MSC64[流式] StreamSession 尚未就绪，等待创建完成");
+-                        for (int i = 0; i < 40 && !mssReady.get() && !mssFailed.get(); i++) {
+-                            try { Thread.sleep(50); } catch (InterruptedException ie) { break; }
+-                        }
+-                        if (mssReady.get() && mssRef.get() != null) {
+-                            String text = mssRef.get().finish();
+-                            AppLog.diag(this, "MSC64[流式] 延迟创建后最终结果 text=" + text);
+-                            String t = text == null ? "" : text.trim();
+-                            if (t.isEmpty()) t = "未识别到文字";
+-                            finishWithResult(listener, t);
+-                        } else {
+-                            AppLog.diag(this, "MSC64[流式] StreamSession 创建失败，fallback batch");
+-                            AsrResult r = AsrEngineManager.transcribeWithoutCorrection(this, pcm, SAMPLE_RATE);
+-                            finishWithResult(listener, r != null && r.ok ? r.text.trim() : "");
+-                        }
+-                    } else if (msc64Streaming && mssFailed.get()) {
+-                        AppLog.diag(this, "MSC64[流式] StreamSession 失败，fallback batch");
+-                        AsrResult r = AsrEngineManager.transcribeWithoutCorrection(this, pcm, SAMPLE_RATE);
+-                        finishWithResult(listener, r != null && r.ok ? r.text.trim() : "");
+-                    } else if (doubaoStreaming && ssReady.get() && ssRef.get() != null) {
+-                        // ★ 豆包流式：用户说完后调 finish()，等服务端 twopass 精修结果
+-                        // done latch 由精修结果回调触发，精修一到就立即返回，不再硬等
+-                        DoubaoOnlineEngine.StreamSession ss = ssRef.get();
+-                        String text = ss.finish();
+-                        AppLog.diag(this, "豆包[流式] 最终结果 text=" + text);
+-                        deliverDoubaoText(text, listener);
+-                    } else if (doubaoStreaming && !ssReady.get() && !ssFailed.get()) {
+-                        // ★ StreamSession 还没创建完，用户就松手了——最多等 2 秒
+-                        AppLog.diag(this, "豆包[流式] StreamSession 尚未就绪，等待创建完成");
+-                        for (int i = 0; i < 40 && !ssReady.get() && !ssFailed.get(); i++) {
+-                            try { Thread.sleep(50); } catch (InterruptedException ie) { break; }
+-                        }
+-                        if (ssReady.get() && ssRef.get() != null) {
+-                            DoubaoOnlineEngine.StreamSession ss = ssRef.get();
+-                            String text = ss.finish();
+-                            AppLog.diag(this, "豆包[流式] 延迟创建后最终结果 text=" + text);
+-                            deliverDoubaoText(text, listener);
+-                        } else {
+-                            // StreamSession 创建失败，fallback 到 batch 模式
+-                            AppLog.diag(this, "豆包[流式] StreamSession 创建失败，fallback batch");
+-                            AsrResult r = AsrEngineManager.transcribeWithoutCorrection(this, pcm, SAMPLE_RATE);
+-                            deliverDoubaoText(r != null ? r.text : null, listener);
+-                        }
+-                    } else if (doubaoStreaming && ssFailed.get()) {
+-                        // StreamSession 创建失败，fallback 到 batch 模式
+-                        AppLog.diag(this, "豆包[流式] StreamSession 失败，fallback batch");
+-                        AsrResult r = AsrEngineManager.transcribeWithoutCorrection(this, pcm, SAMPLE_RATE);
+-                        deliverDoubaoText(r != null ? r.text : null, listener);
+-                    } else {
+-                        AppLog.diag(this, "开始调用识别引擎：" + AsrEngineManager.getCurrentEngineName(this));
+-                        // ★ 豆包引擎：直接用原始 PCM 识别，不做 removeSilence
+-                        // 记忆确认：阈值100仍误杀弱音节如"浒""传"
+-                        short[] pcmForRecognize = pcm;
+-                        AsrResult r;
+-                        if (sogouLongSeg && sogouSegments.size() > 0) {
+-                            r = transcribeSogouSegments(sogouSegments);
+-                        } else {
+-                            r = AsrEngineManager.transcribeWithoutCorrection(this, pcmForRecognize, SAMPLE_RATE);
+-                        }
+-                        if (r == null) {
+-                            showToast("识别失败");
+-                            finishWithResult(listener, "");
+-                        } else if (!r.ok) {
+-                            String msg = r.message == null || r.message.trim().isEmpty() ? "识别失败" : r.message.trim();
+-                            AppLog.log("识别失败，仅Toast提示，不返回输入框：" + msg);
+-                            showToast(msg);
+-                            finishWithResult(listener, "");
+-                        } else {
+-                            String finalText = r.text == null ? "" : r.text.trim();
+-                            if (finalText.length() == 0 || "未识别到文字".equals(finalText)) {
+-                                AppLog.diag(this, "识别完成但无文本，不写入输入框");
+-                                showToast("未识别到文字");
+-                                finishWithResult(listener, "");
+-                            } else {
+-                                AppLog.diag(this, "最终返回输入框 text=" + finalText);
+-                                finishWithResult(listener, finalText);
+-                            }
+-                        }
+-                    }
+-                }
+-                try { if (streamSession != null) streamSession.close(); } catch (Throwable ignored) {}
+-                try { if (doubaoStreaming && ssRef.get() != null) ssRef.get().close(); } catch (Throwable ignored) {}
+-                try { if (msc64Streaming && mssRef.get() != null) mssRef.get().close(); } catch (Throwable ignored) {}
+-            }
+-        }, "asr-active-mic-recorder").start();
+-    }
+-
+-    /** 豆包文本统一出口：空文本/占位文本不写入输入框，只 Toast 提示 */
+-    private void deliverDoubaoText(String text, Callback listener) {
++                }
++            } catch (Throwable t) {
++                event(owner, "STREAM_FAILED exception=" + t.getClass().getSimpleName());
++            } finally {
++                ready.countDown();
++                try { if (handle != null) handle.close(); }
++                catch (Throwable t) { event(owner, "STREAM_CLOSE_FAILED exception=" + t.getClass().getSimpleName()); }
++                finally { done.countDown(); }
++            }
++        }
++        boolean finishOrFallback() throws InterruptedException {
++            if (!started || abandoned || !live(owner)) return false;
++            // Preserve beta13's post-stop init grace. This is not a recording limit.
++            long deadline = android.os.SystemClock.elapsedRealtime() + 2000;
++            while (!ready.await(25, java.util.concurrent.TimeUnit.MILLISECONDS)) {
++                if (!live(owner) || android.os.SystemClock.elapsedRealtime() >= deadline) {
++                    abandon();
++                    event(owner, "STREAM_INIT_ABANDONED");
++                    return false;
++                }
++            }
++            if (!initialized || abandoned || !live(owner)) return false;
++            finishRequested = true;
++            while (!done.await(25, java.util.concurrent.TimeUnit.MILLISECONDS)) {
++                if (!live(owner)) { abandon(); return false; }
++            }
++            return successful && !abandoned && live(owner);
++        }
++    }
++
++    private void deliverStreamText(Session s, String text) {
++        if (!live(s)) { event(s, "RESULT_DROPPED stream"); return; }
+         String t = text == null ? "" : text.trim();
+-        if (t.length() == 0 || "未识别到文字".equals(t)) {
+-            AppLog.diag(this, "识别完成但无文本，不写入输入框");
+-            showToast("未识别到文字");
+-            finishWithResult(listener, "");
+-        } else {
+-            // ★ 大模型修正已统一移至 finishWithResult 收口（全引擎覆盖，防双重修正）——此处不再单独修正
+-            AppLog.diag(this, "最终返回输入框 text=" + t);
+-            finishWithResult(listener, t);
+-        }
+-    }
+-
+-    private AsrResult transcribeSogouSegments(ArrayList<byte[]> segments) {
++        if (t.isEmpty() || "未识别到文字".equals(t)) {
++            showToast(s, "未识别到文字");
++            t = "";
++        }
++        finishWithResult(s, t);
++    }
++
++    private AsrResult transcribeSogouSegments(Session s, ArrayList<byte[]> segments) {
+         try {
+             StringBuilder all = new StringBuilder();
+             final int safeMaxSamples = SAMPLE_RATE * 30; // 搜狗短语音实测 40 秒/120KB 可能 -63，识别层再做 30 秒安全子分段。
+@@ -448,6 +557,7 @@
+                     System.arraycopy(segPcm, off, part, 0, len);
+                     partIndex++;
+                     AppLog.diag(this, "搜狗短语音识别段 " + (i + 1) + "/" + segments.size() + ", sub=" + partIndex + ", samples=" + part.length);
++                    if (!live(s)) return null;
+                     AsrResult rr = AsrEngineManager.transcribeWithoutCorrection(this, part, SAMPLE_RATE);
+                     String t = rr == null ? "" : (rr.text == null ? "" : rr.text.trim());
+                     if (t.length() > 0 && !"未识别到文字".equals(t)) {
+@@ -471,8 +581,20 @@
+         return c == '。' || c == '，' || c == '！' || c == '？' || c == ',' || c == '.' || c == '!' || c == '?';
+     }
+ 
+-    private AudioRecord createAudioRecord(int bufferSize, int source) {
++    private AudioRecord createAudioRecord(Session s, int bufferSize, int source) {
+         try {
++            if (android.os.Build.VERSION.SDK_INT >= 31) {
++                // Never fall back to an unattributed recorder on permission/context failure.
++                return new AudioRecord.Builder()
++                        .setContext(s.microphoneContext)
++                        .setAudioSource(source)
++                        .setAudioFormat(new AudioFormat.Builder()
++                                .setSampleRate(SAMPLE_RATE)
++                                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
++                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
++                        .setBufferSizeInBytes(bufferSize)
++                        .build();
++            }
+             return new AudioRecord(
+                     source,
+                     SAMPLE_RATE,
+@@ -597,18 +719,6 @@
+         return (int) Math.sqrt(sum / Math.max(1.0, samples));
+     }
+ 
+-    private void sendPartialResult(Callback listener, String text) {
+-        mainHandler.post(() -> {
+-            try {
+-                Bundle results = new Bundle();
+-                ArrayList<String> texts = new ArrayList<>();
+-                texts.add(text);
+-                results.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, texts);
+-                listener.partialResults(results);
+-            } catch (Exception ignored) {}
+-        });
+-    }
+-
+     private void startMainKeepAlive() {
+         try { startService(new Intent(this, AsrKeepAliveService.class)); }
+         catch (Throwable t) { AppLog.log("主程序保活服务启动失败：" + t); }
+@@ -622,9 +732,10 @@
+         }, "prewarm-msc-plugin").start();
+     }
+ 
+-    private void showToast(String msg) {
++    private void showToast(Session s, String msg) {
+         final String safe = msg == null || msg.trim().isEmpty() ? "识别失败" : msg.trim();
+-        mainHandler.post(() -> {
++        post(s, () -> {
++            if (!live(s)) return;
+             try { Toast.makeText(this, safe, Toast.LENGTH_SHORT).show(); }
+             catch (Throwable t) { AppLog.log("Toast提示失败：" + t); }
+         });
+@@ -651,12 +762,10 @@
+                 || c == '~' || c == '～' || c == '…';
+     }
+ 
+-    private void finishWithResult(Callback listener, String text) {
+-        // ★★ 大模型修正统一收口（系统链路全引擎覆盖）：此前修正只挂在豆包流式分支，
+-        //    MSC64 流式/batch、其他引擎 batch 从未走修正（用户报"辅助功能有修正、系统调用没有"）。
+-        //    finishWithResult 是系统链路所有引擎的唯一出口——在这里统一修正，
+-        //    修正开关/模式由 SharedPreferences 全局读取（:asr 进程同步可见）。
+-        //    注意：空文本/“未识别到文字”跳过修正（不浪费 API 调用）。
++    private void finishWithResult(Session s, String text) {
++        if (!live(s)) { event(s, "RESULT_DROPPED before_correction"); return; }
++        if (!s.resultStarted.compareAndSet(false, true)) return;
++        // beta13: one common correction only; all batch calls use transcribeWithoutCorrection.
+         String t = text == null ? "" : text.trim();
+         // ★ 3.1.3：忽略末尾标点统一收口（系统链路全引擎覆盖）——此前只挂 AsrEngineManager.batch，
+         //    豆包/MSC64/sherpa 流式走 finishWithResult 上屏，开关对这些引擎不生效
+@@ -678,34 +787,26 @@
+                 AppLog.error("[统一修正] 修正失败，使用原文", e);
+             }
+         }
++        if (!live(s)) { event(s, "RESULT_DROPPED after_correction"); return; }
+         final String correctedText = t;
+-        mainHandler.post(() -> {
+-            String safeText = correctedText;
+-            Bundle results = buildResultBundle(safeText);
++        post(s, () -> {
++            if (!live(s)) { event(s, "RESULT_DROPPED queued"); return; }
++            captureEndedOnMain(s);
++            if (!live(s)) return;
++            s.terminal = true;
++            mainHandler.removeCallbacksAndMessages(s);
+             try {
+-                listener.endOfSpeech();
+-                AppLog.log("listener.endOfSpeech 已发送");
+-            } catch (Exception e) {
+-                AppLog.error("listener.endOfSpeech 发送失败", e);
+-            }
+-            // 最终文本只发 results，不再同时发 partialResults。
+-            // 部分输入法会把 partialResults 也直接上屏，导致同一句出现两次甚至多次。
+-            try {
+-                AppLog.log("准备返回 results 给系统：" + safeText);
+-                listener.results(results);
+-                AppLog.log("listener.results 已发送");
+-                // Whisper 识别完成后释放模型资源，避免手机发烫
+-                if (AsrPreferences.ENGINE_WHISPER.equals(AsrPreferences.getEngineId(this))) {
+-                    new Thread(() -> { try { WhisperEngine.release(); } catch (Throwable ignored) {} }, "whisper-release").start();
+-                }
+-                restartAsrProcessIfNeeded();
+-                stopForegroundDelayed();
+-            } catch (Exception e) {
+-                AppLog.error("返回识别结果失败", e);
+-                try { listener.error(SpeechRecognizer.ERROR_CLIENT); AppLog.log("listener.error 已发送 ERROR_CLIENT"); } catch (Exception ignored) {}
+-                restartAsrProcessIfNeeded();
+-                stopForegroundDelayed();
+-            }
++                s.callback.results(buildResultBundle(correctedText));
++                event(s, "RESULT");
++                if (AsrPreferences.ENGINE_WHISPER.equals(s.engineId)) {
++                    new Thread(() -> {
++                        if (destroyed || generation != s.id || currentSession != s || s.cancelled) return;
++                        try { WhisperEngine.release(); } catch (Throwable ignored) {}
++                    }, "whisper-release").start();
++                }
++                restartAsrProcessIfNeeded(s);
++            } catch (Exception e) { clientDisconnected(s); }
++            stopForegroundDelayed(s);
+         });
+     }
+ 
+@@ -718,42 +819,30 @@
+         return results;
+     }
+ 
+-    private void restartAsrProcessIfNeeded() {
+-        try {
+-            if (!AsrPreferences.ENGINE_SHERPA_NCNN.equals(AsrPreferences.getEngineId(this))) return;
+-            // Sherpa-NCNN/ncnn 的 OpenMP 状态在“成功产出结果”后会污染当前 native 进程，
+-            // 下一次 decode 触发 __kmp_affinity_initialize abort。
+-            // RecognitionService 已放到 :asr 独立进程，因此结果回传后延迟退出 :asr 进程，
+-            // 下一次系统会重新拉起干净进程，主界面进程不受影响。
+-            mainHandler.postDelayed(() -> {
+-                try { stopForeground(true); } catch (Throwable ignored) {}
+-                try { Log.i(TAG, "restart :asr process after Sherpa-NCNN result"); } catch (Throwable ignored) {}
+-                android.os.Process.killProcess(android.os.Process.myPid());
+-                System.exit(0);
+-            }, 700);
+-        } catch (Throwable ignored) {}
+-    }
+-
+-    private void stopRecorderOnly() {
+-        recording = false;
+-        try { if (audioRecord != null) audioRecord.stop(); } catch (Exception ignored) {}
+-        try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) {}
+-        audioRecord = null;
+-        // 不在这里 stopForeground！stopForeground 会让系统杀掉 :asr 进程，
+-        // 而此时识别线程可能还在跑 HTTP 请求。前台服务延迟到 finishWithResult 回传结果后再停。
+-    }
+-
+-    private void stopForegroundDelayed() {
+-        try {
+-            if (AsrPreferences.ENGINE_SHERPA_NCNN.equals(AsrPreferences.getEngineId(this))) {
+-                // Sherpa 走 killProcess，不需要 stopForeground
+-                return;
+-            }
+-            mainHandler.postDelayed(() -> {
+-                try { stopForeground(true); } catch (Throwable ignored) {}
+-                Log.i(TAG, "stopForeground after result delivery");
+-            }, 500);
+-        } catch (Throwable ignored) {}
++    private boolean ownsDelayedAction(Session s) {
++        return !destroyed && currentSession == s && generation == s.id && s.terminal && !s.cancelled;
++    }
++
++    private void restartAsrProcessIfNeeded(Session s) {
++        if (!AsrPreferences.ENGINE_SHERPA_NCNN.equals(s.engineId)) return;
++        // Preserve the existing successful-Sherpa OpenMP workaround, only for this generation.
++        // Cancel, destroy and an intervening start can never take this path.
++        mainHandler.postAtTime(() -> {
++            if (!ownsDelayedAction(s)) return;
++            try { stopForeground(true); } catch (Throwable ignored) {}
++            event(s, "SHERPA_RESTART");
++            android.os.Process.killProcess(android.os.Process.myPid());
++            System.exit(0);
++        }, s, android.os.SystemClock.uptimeMillis() + 700);
++    }
++
++    private void stopForegroundDelayed(Session s) {
++        if (AsrPreferences.ENGINE_SHERPA_NCNN.equals(s.engineId)) return;
++        mainHandler.postAtTime(() -> {
++            if (!ownsDelayedAction(s)) return;
++            try { stopForeground(true); } catch (Throwable ignored) {}
++            event(s, "FOREGROUND_STOPPED");
++        }, s, android.os.SystemClock.uptimeMillis() + 500);
+     }
+ 
+     private void startMicForeground() {
+@@ -843,35 +932,56 @@
+ 
+     @Override
+     protected void onStopListening(Callback listener) {
+-        AppLog.log("收到 stopListening");
+-        // 只标记 recording=false，不调用 stopRecorderOnly() 以免误杀新 session 的 AudioRecord。
+-        // 录音线程会在 while 循环退出后自己清理 localRecord，然后做识别并返回结果。
+-        recording = false;
+-        try { if (audioRecord != null) audioRecord.stop(); } catch (Exception ignored) {}
++        Session s = currentSession;
++        if (s == null || s.callback != listener || !live(s)) return;
++        long receivedAtMs = android.os.SystemClock.elapsedRealtime();
++        synchronized (audioLock) {
++            if (s.stopRequested || s.captureEnded) return;
++            s.stopRequested = true;
++            s.stopAtMs = receivedAtMs;
++            event(s, "STOP");
++            endCaptureLocked(s, true);
++        }
++        captureEndedOnMain(s); // release + endOfSpeech before SDK finish / batch / LLM
+     }
+ 
+     @Override
+     protected void onCancel(Callback listener) {
+-        AppLog.log("收到 cancel");
+-        cancelled = true;
+-        recording = false;
+-        try { if (audioRecord != null) audioRecord.stop(); } catch (Exception ignored) {}
+-        // 关键：必须给输入法一个回调，否则输入法永远等不到回复，会疯狂重试 → 死循环
+-        // ★★ 延迟 300ms 发 error——如果 cancel 和 results 同帧到达，
+-        // 立即发 error 会作废刚发送的 results（输入法还没处理完），导致上屏丢失
+-        mainHandler.postDelayed(() -> {
+-            try {
+-                listener.error(SpeechRecognizer.ERROR_CLIENT);
+-                AppLog.log("cancel 已发送 ERROR_CANCELED (延迟300ms)");
+-            } catch (Exception e) {
+-                AppLog.error("cancel error 回调失败", e);
+-            }
+-        }, 300);
+-        // 延迟释放 AudioRecord，等录音线程退出
+-        mainHandler.postDelayed(() -> {
+-            try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) {}
+-            audioRecord = null;
+-        }, 300);
+-        stopForegroundDelayed();
++        Session s = currentSession;
++        if (s == null || s.callback != listener || s.cancelled) return;
++        event(s, "CANCEL");
++        // AOSP dispatchCancel clears its callback after onCancel. Never send a late terminal.
++        invalidate(s, "cancel");
++    }
++
++    @Override
++    public boolean onUnbind(Intent intent) {
++        // Last framework binding gone: release capture even if the caller missed cancel.
++        Session s = currentSession;
++        if (s != null && !s.cancelled) {
++            event(s, "UNBIND");
++            invalidate(s, "unbind");
++        }
++        return super.onUnbind(intent);
++    }
++
++    @Override
++    public void onDestroy() {
++        Session[] owned;
++        synchronized (audioLock) {
++            destroyed = true;
++            ++generation;
++            mainHandler.removeCallbacksAndMessages(null);
++            owned = sessions.toArray(new Session[0]);
++        }
++        for (Session s : owned) {
++            event(s, "DESTROY");
++            invalidate(s, "destroy");
++        }
++        Session current = currentSession;
++        if (current != null) invalidate(current, "destroy");
++        synchronized (audioLock) { sessions.clear(); currentSession = null; }
++        try { stopForeground(true); } catch (Throwable ignored) {}
++        super.onDestroy();
+     }
+ }
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -29,8 +29,8 @@
+         applicationId 'com.rj0329.asrservice.beta'   // ★3.2.0-beta1：beta 独立包名（记忆规则：测试版与正式版共存）
+         minSdk 23
+         targetSdk 23
+-versionCode 195
+-            versionName '3.2.0-beta13'
++versionCode 196
++            versionName '3.2.0-beta14'
+         ndk {
+             abiFilters 'arm64-v8a'
+         }

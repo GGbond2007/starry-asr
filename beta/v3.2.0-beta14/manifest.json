@@ -1,0 +1,24 @@
+{
+  "version": "3.2.0-beta14",
+  "versionCode": 196,
+  "applicationId": "com.rj0329.asrservice.beta",
+  "source_sha256": {
+    "app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java": "bc151fc2cffc572fd286d65b236577420ead24916dec5833d7f7a11078de601d",
+    "app/build.gradle": "9c99908e5d2f071ca731a818d13f09f2615c50008e2b748b8a12c834fc9b9e65"
+  },
+  "unchanged_scope_sha256": {
+    "app/src/main/java/com/rj0329/asrservice/UserHotwordPromptBuilder.java": "b2e483b2fe93993a7839c40142ef734d7f6a19775ce080dfffae4c45008fc4b5",
+    "app/src/main/java/com/rj0329/asrservice/VivoTextCorrector.java": "cbe7efb74ea0fb145833f2b53c7f74c566ec437c864b3a0a92c40641f7385808",
+    "app/src/main/java/com/rj0329/asrservice/AsrPreferences.java": "dbac4a492d5dc3d48fafe957a04d8d6d30bf78f4a4528b5f1f8ffc34c6b6a3c7",
+    "app/src/main/java/com/rj0329/asrservice/VoiceInputAccessibilityService.java": "f7dc9970173a86b184f4886a3ce2eb1d29000cd04bb2e96999ae405e98b811c6",
+    "app/src/main/java/com/rj0329/asrservice/AsrEngineManager.java": "e7cfabafe66f0e7f118aeb5bcb67342cddfd0d4f4f2231fcee67dde04eb8b215",
+    "app/src/main/java/com/rj0329/asrservice/DoubaoOnlineEngine.java": "3e85f80ca7c6ca5a10e782c36026f5090981560563d29bd9336d95a374fbf2b9",
+    "app/src/main/java/com/rj0329/asrservice/Msc64StreamSession.java": "8fd44cd9f6724e5d6a5eff77d74a3dd30598d279c5fe107ce19a1460976ad21a",
+    "app/src/main/java/com/rj0329/asrservice/AsrWarmService.java": "614b7a77e0aa6da7a44965334a2aa7c72d638aef70f49aadc6a3c07a2eca1a08",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeActivity.java": "7088471e633cb114065043bda8c2ec97389a1109af801a11693c4d03fdb71373",
+    "app/src/main/java/com/rj0329/asrservice/TranscribeTaskActivity.java": "1951664d21e97b82eb4d188d550901eb4dee67ecc5362e3a1899400beba3de2d",
+    "app/src/main/java/com/rj0329/asrservice/ui/screens/SettingsScreen.kt": "5786cdc10597634f28d54e797d359719ced703ddf761fb73f8fb21209f4de41c",
+    "app/src/main/AndroidManifest.xml": "1943c0f95203f18aa92e3df05e97028d376a8df0be7928af0047078e3385916d"
+  },
+  "test_source_sha256": "bc151fc2cffc572fd286d65b236577420ead24916dec5833d7f7a11078de601d"
+}

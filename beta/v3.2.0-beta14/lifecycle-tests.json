@@ -1,0 +1,312 @@
+{
+  "status": "pass",
+  "harness": "JVM Android/engine stubs; actual staged service source",
+  "device_tested": false,
+  "apk_build_install_publish_performed": false,
+  "service_source": "/root/dsh_workspace/starry-mic-beta14/ops/reviewed/app/src/main/java/com/rj0329/asrservice/OfflineRecognitionService.java",
+  "tests": [
+    {
+      "name": "callerAttribution35",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS callerAttribution35\n",
+      "stderr": "",
+      "duration_ms": 248
+    },
+    {
+      "name": "callerAttributionLegacy23",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS callerAttributionLegacy23\n",
+      "stderr": "",
+      "duration_ms": 265
+    },
+    {
+      "name": "attributionContextDenied",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS attributionContextDenied\n",
+      "stderr": "",
+      "duration_ms": 160
+    },
+    {
+      "name": "attributionBuilderDenied",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS attributionBuilderDenied\n",
+      "stderr": "",
+      "duration_ms": 182
+    },
+    {
+      "name": "unbindMicRelease",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS unbindMicRelease\n",
+      "stderr": "",
+      "duration_ms": 201
+    },
+    {
+      "name": "normalStopExactBatchTail",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS normalStopExactBatchTail\n",
+      "stderr": "",
+      "duration_ms": 242
+    },
+    {
+      "name": "sogouSegmentIncludesTail",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sogouSegmentIncludesTail\n",
+      "stderr": "",
+      "duration_ms": 203
+    },
+    {
+      "name": "normalStreamBufferedAndTail",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS normalStreamBufferedAndTail\n",
+      "stderr": "",
+      "duration_ms": 252
+    },
+    {
+      "name": "msc64StreamOrder",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS msc64StreamOrder\n",
+      "stderr": "",
+      "duration_ms": 249
+    },
+    {
+      "name": "stopBeforeConstruction",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS stopBeforeConstruction\n",
+      "stderr": "",
+      "duration_ms": 193
+    },
+    {
+      "name": "stopDuringConstruction",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS stopDuringConstruction\n",
+      "stderr": "",
+      "duration_ms": 238
+    },
+    {
+      "name": "rapidCancelStartOwnership",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS rapidCancelStartOwnership\n",
+      "stderr": "",
+      "duration_ms": 224
+    },
+    {
+      "name": "repeatedStopCancel",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS repeatedStopCancel\n",
+      "stderr": "",
+      "duration_ms": 168
+    },
+    {
+      "name": "negativeInvalidOperation",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS negativeInvalidOperation\n",
+      "stderr": "",
+      "duration_ms": 120
+    },
+    {
+      "name": "negativeDeadObject",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS negativeDeadObject\n",
+      "stderr": "",
+      "duration_ms": 113
+    },
+    {
+      "name": "sdkAcceptBlockedStop",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sdkAcceptBlockedStop\n",
+      "stderr": "",
+      "duration_ms": 149
+    },
+    {
+      "name": "sdkAcceptBlockedCancelStart",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sdkAcceptBlockedCancelStart\n",
+      "stderr": "",
+      "duration_ms": 187
+    },
+    {
+      "name": "sdkCloseBlockedNewStart",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sdkCloseBlockedNewStart\n",
+      "stderr": "",
+      "duration_ms": 197
+    },
+    {
+      "name": "llmDelayedEndFirstSingleCorrection",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS llmDelayedEndFirstSingleCorrection\n",
+      "stderr": "",
+      "duration_ms": 140
+    },
+    {
+      "name": "queuedResultCancel",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS queuedResultCancel\n",
+      "stderr": "",
+      "duration_ms": 141
+    },
+    {
+      "name": "queuedResultNewStart",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS queuedResultNewStart\n",
+      "stderr": "",
+      "duration_ms": 185
+    },
+    {
+      "name": "lateInitCancelCloseNoFlush",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS lateInitCancelCloseNoFlush\n",
+      "stderr": "",
+      "duration_ms": 150
+    },
+    {
+      "name": "lateInitTimeoutCloseNoFlush",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS lateInitTimeoutCloseNoFlush\n",
+      "stderr": "",
+      "duration_ms": 2181
+    },
+    {
+      "name": "shortAudioCloses",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS shortAudioCloses\n",
+      "stderr": "",
+      "duration_ms": 115
+    },
+    {
+      "name": "lowAudioCloses",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS lowAudioCloses\n",
+      "stderr": "",
+      "duration_ms": 138
+    },
+    {
+      "name": "sdkAcceptFailureFallback",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sdkAcceptFailureFallback\n",
+      "stderr": "",
+      "duration_ms": 146
+    },
+    {
+      "name": "sdkFinishFailureFallback",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS sdkFinishFailureFallback\n",
+      "stderr": "",
+      "duration_ms": 150
+    },
+    {
+      "name": "destroyBlockedSdk",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS destroyBlockedSdk\n",
+      "stderr": "",
+      "duration_ms": 130
+    },
+    {
+      "name": "destroyLateInit",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS destroyLateInit\n",
+      "stderr": "",
+      "duration_ms": 132
+    },
+    {
+      "name": "destroyQueuedResult",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS destroyQueuedResult\n",
+      "stderr": "",
+      "duration_ms": 149
+    },
+    {
+      "name": "clientReadyDisconnect",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS clientReadyDisconnect\n",
+      "stderr": "",
+      "duration_ms": 136
+    },
+    {
+      "name": "clientResultDisconnect",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS clientResultDisconnect\n",
+      "stderr": "",
+      "duration_ms": 148
+    },
+    {
+      "name": "oldForegroundDelay",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS oldForegroundDelay\n",
+      "stderr": "",
+      "duration_ms": 178
+    },
+    {
+      "name": "oldSherpaRestart",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS oldSherpaRestart\n",
+      "stderr": "",
+      "duration_ms": 157
+    },
+    {
+      "name": "emptyReadHealthTimeout",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS emptyReadHealthTimeout\n",
+      "stderr": "",
+      "duration_ms": 145
+    },
+    {
+      "name": "silentPcmNoRecordingLimit",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS silentPcmNoRecordingLimit\n",
+      "stderr": "",
+      "duration_ms": 119
+    },
+    {
+      "name": "emptyPollTailRace",
+      "status": "pass",
+      "exit_code": 0,
+      "stdout": "PASS emptyPollTailRace\n",
+      "stderr": "",
+      "duration_ms": 188
+    }
+  ],
+  "service_sha256": "bc151fc2cffc572fd286d65b236577420ead24916dec5833d7f7a11078de601d",
+  "compile_exit": 0,
+  "compile_stdout": "",
+  "compile_stderr": "warning: [options] source value 8 is obsolete and will be removed in a future release\nwarning: [options] target value 8 is obsolete and will be removed in a future release\nwarning: [options] To suppress warnings about obsolete options, use -Xlint:-options.\nNote: /root/dsh_workspace/starry-mic-beta14/ops/tests/stubs/android/os/Bundle.java uses unchecked or unsafe operations.\nNote: Recompile with -Xlint:unchecked for details.\n3 warnings\n",
+  "passed": 37,
+  "failed": 0,
+  "duration_ms": 9884
+}
